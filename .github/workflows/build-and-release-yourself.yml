@@ -78,17 +78,47 @@ jobs:
             echo "::error::Downloaded file is not a valid IPA."
             exit 1
           fi
+
       - name: Download .deb
         env:
           TWEAK_URL: ${{ inputs.tweak_url }}
         run: |
-          # -q: the normal output shows the final address after a redirect, which is not hidden in the log.
-          wget -q "$TWEAK_URL" -O ${{ github.workspace }}/eevee.deb \
-              || { echo "::error::Could not download the .deb. Check that the link still works."; exit 1; }
-          file_type=$(file --mime-type -b ${{ github.workspace }}/eevee.deb)
-          if [[ "$file_type" != "application/vnd.debian.binary-package" ]]; then
-            echo "::error::Not a valid .deb: $file_type"; exit 1
+          set -euo pipefail
+
+          OUT="$GITHUB_WORKSPACE/eevee.deb"
+
+          echo "Starting .deb download..."
+
+          metrics=$(curl -sS -L \
+            --retry 3 --retry-delay 5 \
+            -o "$OUT" \
+            -w '%{http_code} %{content_type} %{size_download}' \
+            "$TWEAK_URL") || {
+              echo "::error::curl download request failed."
+              exit 1
+            }
+
+          read -r http content_type size <<< "$metrics"
+
+          echo "HTTP status: $http"
+          echo "Content-Type: $content_type"
+          echo "Downloaded bytes: $size"
+
+          if [[ "$http" != "200" || ! -s "$OUT" ]]; then
+            echo "::error::Dropbox did not return a valid download."
+            exit 1
           fi
+
+          file_type=$(file --mime-type -b "$OUT")
+          echo "Detected file type: $file_type"
+
+          if [[ "$file_type" != "application/vnd.debian.binary-package" ]]; then
+            echo "::error::Downloaded file is not a valid Debian package."
+            exit 1
+          fi
+
+          echo "EeveeSpotify .deb download successful."
+
 
       - name: Setup Theos (only needed for zxPluginsInject build)
         uses: actions/checkout@v4
