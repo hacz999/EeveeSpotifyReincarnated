@@ -50,14 +50,34 @@ jobs:
         env:
           IPA_URL: ${{ inputs.ipa_url }}
         run: |
-          # -q: the normal output shows the final address after a redirect, which is not hidden in the log.
-          wget -q "$IPA_URL" -O ${{ github.workspace }}/spotify.ipa \
-              || { echo "::error::Could not download the IPA. Check that the link still works."; exit 1; }
-          file_type=$(file --mime-type -b ${{ github.workspace }}/spotify.ipa)
-          if [[ "$file_type" != "application/x-ios-app" && "$file_type" != "application/zip" ]]; then
-            echo "::error::Not a valid IPA: $file_type"; exit 1
+          set -euo pipefail
+
+          OUT="$GITHUB_WORKSPACE/spotify.ipa"
+
+          metrics=$(curl -sS -L \
+            --retry 3 --retry-delay 5 \
+            -o "$OUT" \
+            -w '%{http_code} %{content_type} %{size_download}' \
+            "$IPA_URL")
+
+          read -r http content_type size <<< "$metrics"
+
+          echo "HTTP status: $http"
+          echo "Content-Type: $content_type"
+          echo "Downloaded bytes: $size"
+
+          if [[ "$http" != "200" || ! -s "$OUT" ]]; then
+            echo "::error::IPA download failed."
+            exit 1
           fi
 
+          file_type=$(file --mime-type -b "$OUT")
+          echo "Detected file type: $file_type"
+
+          if [[ "$file_type" != "application/x-ios-app" && "$file_type" != "application/zip" ]]; then
+            echo "::error::Downloaded file is not a valid IPA."
+            exit 1
+          fi
       - name: Download .deb
         env:
           TWEAK_URL: ${{ inputs.tweak_url }}
