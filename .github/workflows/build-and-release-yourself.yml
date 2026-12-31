@@ -130,35 +130,50 @@ jobs:
 
       - name: Install build tools
         run: |
-          set -e
+          set -euo pipefail
 
-          # Remove conflicting OpenSSL 1.1 symlinks
+          # Remove conflicting OpenSSL 1.1 links
           brew unlink openssl@1.1 || true
 
-          # Install build tools
-          brew install make dpkg ldid wget openssl@3
+          # Install required tools (do not install wget)
+          brew install make dpkg ldid openssl@3
 
-          # Configure OpenSSL 3
+          # Configure OpenSSL 3 for build tools
           OPENSSL_PREFIX="$(brew --prefix openssl@3)"
           echo "LDFLAGS=-L${OPENSSL_PREFIX}/lib" >> "$GITHUB_ENV"
           echo "CPPFLAGS=-I${OPENSSL_PREFIX}/include" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=${OPENSSL_PREFIX}/lib/pkgconfig" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=${OPENSSL_PREFIX}" >> "$GITHUB_ENV"
 
+          # GNU make
           echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
 
+          # Install pyzule-rw
           python3 -m pip install --upgrade --break-system-packages \
-              git+https://github.com/asdfzxcvbn/pyzule-rw.git
+            git+https://github.com/asdfzxcvbn/pyzule-rw.git
 
-          # releases/latest/download redirect avoids api.github.com rate limit (anon 60/hr -> 403)
-          ARCH=$(uname -m)
-          [ "$ARCH" = "x86_64" ] && SUFFIX=macos-amd64 || SUFFIX=macos-arm64
+          # Install ipapatch
+          ARCH="$(uname -m)"
+          if [ "$ARCH" = "x86_64" ]; then
+            SUFFIX="macos-amd64"
+          elif [ "$ARCH" = "arm64" ]; then
+            SUFFIX="macos-arm64"
+          else
+            echo "::error::Unsupported architecture: $ARCH"
+            exit 1
+          fi
 
-          sudo curl -fsSL "https://github.com/asdfzxcvbn/ipapatch/releases/latest/download/ipapatch.${SUFFIX}" \
-              -o /usr/local/bin/ipapatch
+          sudo curl -fsSL \
+            "https://github.com/asdfzxcvbn/ipapatch/releases/latest/download/ipapatch.${SUFFIX}" \
+            -o /usr/local/bin/ipapatch
+
           sudo chmod +x /usr/local/bin/ipapatch
 
-
+          # Verify installed tools
+          make --version
+          dpkg --version
+          ldid -h || true
+          ipapatch --help || true
       - name: Build zxPluginsInject.dylib
         run: |
           chmod +x Tools/build-zxpi.sh
